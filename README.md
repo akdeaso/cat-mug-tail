@@ -4,17 +4,16 @@
 [![rank](https://make.fun/badge/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22/akdeaso/cat-mug-tail/rank.svg)](https://make.fun/bounty/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22)
 [![reward](https://make.fun/badge/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22/akdeaso/cat-mug-tail/reward.svg)](https://make.fun/bounty/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22)
 
-An entry for the [make.fun](https://make.fun) bounty
-[The Cat Clearly Did Not Knock Over That Mug](https://make.fun/bounty/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22).
+An image entry to the [make.fun](https://make.fun) bounty
+["The Cat Clearly Did Not Knock Over That Mug"](https://make.fun/bounty/u-bryanphan-the-cat-clearly-did-not-knock-over-that-f5637f22).
 
-The orange tabby sits bolt upright beside the freshly tipped red mug,
-coffee pooling across the table and three wet paw prints leading
-straight to him, wearing the most convincing innocent face he owns.
-His tail, still looped through the mug's handle, tells another story.
+A large orange tabby sits bolt upright on a kitchen table beside a freshly
+tipped red mug. Coffee pools across the table, three wet paw prints lead
+straight to him, and he wears a deadpan, innocent face. His tail is still
+looped through the mug's handle.
 
-`main.py` validates the shipped `entry.png` (1024x1024, under 1 MiB) and
-writes it to `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output/entry.png`).
+`main.py` validates `entry.png` (1024x1024, under 1 MiB) and writes it to `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output/entry.png`).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

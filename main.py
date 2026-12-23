@@ -1,12 +1,17 @@
-"""Validator dan penyalin entry gambar kucing dan mug kopi tumbang.
+"""My Tail Was Just Resting There.
 
-Artwork: kucing oranye besar duduk tegak tenang di meja dapur, menatap
-kamera dengan wajah deadpan innocent, tepat di samping mug merah yang
-baru tumbang dengan kopi tumpah dan tiga jejak paw basah menuju dirinya.
-Satu detail yang membantah wajahnya: ekornya masih tersangkut melingkar
-di gagang mug. Judul: "My Tail Was Just Resting There." Modul hanya
-memvalidasi entry.png (PNG sah, <=1 MiB, <=1024x1024) dan menyalinnya
-atomik ke direktori output, memverifikasi byte hasil identik.
+Entry for the make.fun bounty "The Cat Clearly Did Not Knock Over That Mug".
+
+The artwork (entry.png, 1024x1024) shows a large orange tabby sitting bolt
+upright on a kitchen table beside a freshly tipped red mug. Coffee pools
+across the table, three wet paw prints lead straight to him, and he wears a
+deadpan, innocent face -- while his tail is still looped through the mug's
+handle.
+
+This program locates entry.png beside itself, validates it as a complete,
+well-formed PNG (signature, IHDR, IDAT, IEND, every CRC32, size limits), and
+copies it atomically to $MAKEFUN_OUTPUT_DIR/entry.png (default /output).
+It uses only the Python standard library.
 """
 
 import os
@@ -16,117 +21,155 @@ import zlib
 from pathlib import Path
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-MAX_FILE_BYTES = 1048576  # 1 MiB
+MAX_FILE_BYTES = 1_048_576
 MAX_DIMENSION = 1024
-OUTPUT_FILENAME = "entry.png"
+ENTRY_NAME = "entry.png"
+DEFAULT_OUTPUT_DIR = "/output"
 
 
-class EntryError(Exception):
-    """Kesalahan validasi entry yang pesannya aman ditampilkan."""
+class PNGError(Exception):
+    """Raised when entry.png is invalid or cannot be read, copied or verified."""
 
 
-def parse_png(data):
-    """Periksa struktur PNG dan kembalikan pasangan (lebar, tinggi).
+def validate_png(data):
+    """Validate ``data`` as a whole PNG file and return ``(width, height)``.
 
-    Pemeriksaan meliputi signature, batas ukuran berkas, dimensi pada
-    IHDR, keberadaan minimal satu chunk IDAT, perjalanan tabel chunk
-    sampai IEND tanpa byte sisa, serta CRC32 tiap chunk terhadap CRC
-    tersimpan, sehingga kerusakan byte sekecil apa pun tertangkap.
+    Walks every chunk from the signature to IEND, checking lengths against the
+    remaining bytes so truncation is reported as a PNGError, never a crash.
     """
     if len(data) > MAX_FILE_BYTES:
-        raise EntryError(
-            f"entry.png terlalu besar: {len(data)} byte "
-            f"(maksimum {MAX_FILE_BYTES} byte)"
+        raise PNGError(
+            f"file is {len(data)} bytes; limit is {MAX_FILE_BYTES} bytes"
         )
-    if len(data) < len(PNG_SIGNATURE) or not data.startswith(PNG_SIGNATURE):
-        raise EntryError("entry.png tidak diawali signature PNG yang benar")
+    if len(data) < len(PNG_SIGNATURE):
+        raise PNGError("file too short to contain a PNG signature")
+    if data[: len(PNG_SIGNATURE)] != PNG_SIGNATURE:
+        raise PNGError("bad PNG signature")
 
-    offset = len(PNG_SIGNATURE)
-    width = None
-    height = None
-    seen_idat = False
-    first_chunk = True
+    pos = len(PNG_SIGNATURE)
+    index = 0
+    ihdr_count = 0
+    idat_count = 0
+    dims = None
+    saw_iend = False
 
-    while True:
-        if offset + 12 > len(data):
-            raise EntryError("data PNG terpotong sebelum chunk berikutnya")
-        (chunk_length,) = struct.unpack_from(">I", data, offset)
-        chunk_type = data[offset + 4 : offset + 8]
-        chunk_start = offset + 8
-        chunk_end = chunk_start + chunk_length
-        if chunk_end + 4 > len(data):
-            raise EntryError(f"chunk {chunk_type!r} melampaui akhir berkas PNG")
-        chunk_data = data[chunk_start:chunk_end]
-        (stored_crc,) = struct.unpack_from(">I", data, chunk_end)
-        computed_crc = zlib.crc32(chunk_type + chunk_data) & 0xFFFFFFFF
-        if computed_crc != stored_crc:
-            raise EntryError(
-                f"CRC chunk {chunk_type.decode('ascii', 'replace')} "
-                f"tidak cocok: tersimpan {stored_crc:#010x}, "
-                f"terhitung {computed_crc:#010x}"
+    while pos < len(data):
+        if len(data) - pos < 8:
+            raise PNGError(f"truncated chunk header at offset {pos}")
+        length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
+        # Readable label even when the type bytes are corrupted (e.g. IDA\xab).
+        label = ctype.decode("ascii", "backslashreplace")
+        data_start = pos + 8
+        data_end = data_start + length
+        crc_end = data_end + 4
+        if crc_end > len(data):
+            raise PNGError(
+                f"chunk {label} at offset {pos} declares {length} data bytes "
+                f"but only {max(len(data) - data_start - 4, 0)} remain"
             )
-        if first_chunk and chunk_type != b"IHDR":
-            raise EntryError("chunk pertama PNG harus IHDR")
-        first_chunk = False
-        if chunk_type == b"IHDR":
-            if width is not None:
-                raise EntryError("PNG memiliki lebih dari satu chunk IHDR")
-            if chunk_length < 8:
-                raise EntryError("chunk IHDR terlalu pendek untuk dimensi")
-            width, height = struct.unpack_from(">II", chunk_data, 0)
-            for label, value in (("lebar", width), ("tinggi", height)):
+        body = data[data_start:data_end]
+        (stored_crc,) = struct.unpack(">I", data[data_end:crc_end])
+        actual_crc = zlib.crc32(ctype + body) & 0xFFFFFFFF
+        if stored_crc != actual_crc:
+            raise PNGError(
+                f"CRC mismatch in chunk {label} at offset {pos} "
+                f"(stored {stored_crc:08x}, computed {actual_crc:08x})"
+            )
+
+        if index == 0 and ctype != b"IHDR":
+            raise PNGError(f"first chunk is {label}, expected IHDR")
+        if ctype == b"IHDR":
+            ihdr_count += 1
+            if ihdr_count > 1:
+                raise PNGError("more than one IHDR chunk")
+            if length != 13:
+                raise PNGError(f"IHDR length is {length}, expected 13")
+            width, height = struct.unpack(">II", body[:8])
+            for name, value in (("width", width), ("height", height)):
                 if not 1 <= value <= MAX_DIMENSION:
-                    raise EntryError(
-                        f"{label} gambar {value} di luar rentang 1..{MAX_DIMENSION}"
+                    raise PNGError(
+                        f"{name} {value} outside 1..{MAX_DIMENSION}"
                     )
-        elif chunk_type == b"IDAT":
-            seen_idat = True
-        elif chunk_type == b"IEND":
-            offset = chunk_end + 4
+            dims = (width, height)
+        elif ctype == b"IDAT":
+            idat_count += 1
+        elif ctype == b"IEND":
+            saw_iend = True
+            pos = crc_end
             break
-        offset = chunk_end + 4
 
-    if width is None or height is None:
-        raise EntryError("PNG tidak memiliki chunk IHDR")
-    if not seen_idat:
-        raise EntryError("PNG tidak memiliki chunk IDAT")
-    if offset != len(data):
-        raise EntryError(f"ada {len(data) - offset} byte sisa setelah chunk IEND")
-    return width, height
+        pos = crc_end
+        index += 1
+
+    if not saw_iend:
+        raise PNGError("no IEND chunk; file is truncated")
+    if pos != len(data):
+        raise PNGError(f"{len(data) - pos} trailing bytes after IEND")
+    if dims is None:
+        raise PNGError("missing IHDR chunk")
+    if idat_count == 0:
+        raise PNGError("no IDAT chunk")
+    return dims
 
 
-def copy_entry(source_path, output_dir):
-    """Validasi entry lalu salin atomik ke direktori output."""
+def copy_atomic(data, out_dir):
+    """Write ``data`` to ``out_dir/entry.png`` atomically and verify it.
+
+    Uses a staging file in the same directory plus os.replace, then re-reads
+    the destination and compares it byte for byte. Returns the destination.
+    """
+    out_dir = Path(out_dir)
+    dest = out_dir / ENTRY_NAME
+    staging = out_dir / f".{ENTRY_NAME}.{os.getpid()}.tmp"
     try:
-        data = source_path.read_bytes()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with open(staging, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(staging, dest)
     except OSError as exc:
-        raise EntryError(f"tidak bisa membaca {source_path}: {exc}") from exc
-    width, height = parse_png(data)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    destination = output_dir / OUTPUT_FILENAME
-    staging = output_dir / (OUTPUT_FILENAME + ".staging")
+        raise PNGError(f"cannot write {dest}: {exc}") from exc
+    finally:
+        # Runs on any failure (even KeyboardInterrupt); no-op after replace.
+        try:
+            staging.unlink()
+        except OSError:
+            pass
+
     try:
-        staging.write_bytes(data)
-        os.replace(staging, destination)
+        written = dest.read_bytes()
     except OSError as exc:
-        raise EntryError(f"tidak bisa menulis {destination}: {exc}") from exc
-    if destination.read_bytes() != data:
-        raise EntryError("byte hasil salinan berbeda dari entry.png sumber")
-    return destination, len(data), width, height
+        raise PNGError(f"cannot re-read {dest}: {exc}") from exc
+    if written != data:
+        raise PNGError(f"verification failed: {dest} differs from source")
+    return dest
 
 
 def main():
-    """Titik masuk program; kembalikan kode keluar proses."""
-    here = Path(__file__).resolve().parent
-    output_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    """Validate entry.png and publish it; return the process exit code."""
+    src = Path(__file__).resolve().parent / ENTRY_NAME
+    # Unset or empty MAKEFUN_OUTPUT_DIR means /output. Made absolute once here
+    # so the reported destination never depends on the working directory.
+    out_dir = os.path.abspath(
+        os.environ.get("MAKEFUN_OUTPUT_DIR") or DEFAULT_OUTPUT_DIR
+    )
     try:
-        destination, size, width, height = copy_entry(
-            here / OUTPUT_FILENAME, output_dir
-        )
-    except EntryError as exc:
+        try:
+            # Read one byte past the limit so oversize files are rejected
+            # without loading them whole into memory.
+            with open(src, "rb") as fh:
+                data = fh.read(MAX_FILE_BYTES + 1)
+        except OSError as exc:
+            raise PNGError(f"cannot read {src}: {exc}") from exc
+        if len(data) > MAX_FILE_BYTES:
+            raise PNGError(f"{src} exceeds {MAX_FILE_BYTES} bytes")
+        width, height = validate_png(data)
+        dest = copy_atomic(data, out_dir)
+    except PNGError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"entry.png valid dan tersalin: {destination} ({size} byte, {width}x{height})")
+    print(f"wrote {dest} ({len(data)} bytes, {width}x{height})")
     return 0
 
 
